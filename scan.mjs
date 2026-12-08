@@ -419,6 +419,7 @@ export function postingId(url) {
 export const DEFAULT_AGGREGATORS = [
   'hitmarker.net', 'workwithindies.com', 'remotegamejobs.com',
   'gamesjobsdirect.com', 'ingamejob.com', 'gamejobs.co', 'gamedevjobs.com',
+  'spiludvikling.dk',
 ];
 
 // Last-resort aggregators — a strict sub-tier of the above. These route the actual
@@ -529,7 +530,8 @@ export const DEFAULT_COMPANY_ALIASES = [];
 //      the real destination carries it in `applyUrl` (e.g. Hitmarker's
 //      jobApplicationUrl → jobs.smartrecruiters.com/…). We canonicalise the
 //      resolved URL (lowercase host sans www, path sans trailing slash, keep only
-//      gh_jid) and collapse rows whose canonical form is byte-identical — no
+//      gh_jid, or the whole query on a script path like viewtopic.php, where the
+//      query IS the identity) and collapse rows whose canonical form is byte-identical — no
 //      name/title guessing, effectively zero false positives. This is the durable
 //      version of Passes 1-2: when the aggregator hands us the link, the employer
 //      relabelling ("WB Games" vs "Warner Bros.") stops mattering entirely. The
@@ -643,7 +645,14 @@ export function dedupeSnapshot(jobs, { aggregators = DEFAULT_AGGREGATORS, lastRe
     const host = x.hostname.replace(/^www\./, '').toLowerCase();
     const path = x.pathname.replace(/\/+$/, '').toLowerCase();
     const gh = x.searchParams.get('gh_jid');
-    return host + path + (gh ? `?gh_jid=${gh}` : '');
+    if (gh) return `${host}${path}?gh_jid=${gh}`;
+    // One script serves every posting (viewtopic.php?p=1, jobdetails.jsp?id=2).
+    if (/\.(?:php|aspx?|jsp|cfm)$/.test(path)) {
+      for (const k of [...x.searchParams.keys()]) if (/^utm_/i.test(k)) x.searchParams.delete(k);
+      x.searchParams.sort();
+      return host + path + x.search;
+    }
+    return host + path;
   };
   const linkCount = new Map();
   for (const j of jobs) {

@@ -258,6 +258,15 @@ tracked_companies:
     # enrich_concurrency: 6    # parallel detail fetches (default 6)
     # enrich: false            # title+date only, single request, no company/location
 
+  - name: Spiludvikling.dk
+    provider: spiludvikling
+    # The Danish game-dev forum's Jobs board. Small (a few ads a month), but some
+    # Danish indies advertise only here (The Outer Zone did). One Atom feed request,
+    # then one check per ad that the job it links to is still up.
+    notes: "Danish game-dev forum, Jobs board. Atom-backed, hand-written posts. See providers/spiludvikling.mjs."
+    enabled: true
+    max_age_days: 90           # forum posts never expire; 0 = no age limit
+
   - name: Rehm — uncovered ATS (games)
     provider: rehm
     # alexanderrehm.com curated games board (jobs.json). Scoped by DEFAULT to the

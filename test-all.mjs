@@ -4689,6 +4689,90 @@ try {
   fail(`custom work_mode tests crashed: ${e.message}`);
 }
 
+console.log('\n40. Provider — spiludvikling');
+
+try {
+  const mod = await import(pathToFileURL(join(ROOT, 'providers/spiludvikling.mjs')).href);
+  const { default: spil, parseSpiludviklingFeed } = mod;
+  const { dedupeSnapshot } = await import(pathToFileURL(join(ROOT, 'scan.mjs')).href);
+
+  if (spil.detect({ careers_url: 'https://www.spiludvikling.dk/viewforum.php?f=8' })
+      && spil.detect({ careers_url: 'https://evil-spiludvikling.dk/' }) === null
+      && spil.detect({ careers_url: null }) === null) {
+    pass('spiludvikling.detect() claims the forum, rejects lookalike/invalid URLs');
+  } else fail('spiludvikling.detect() claimed the wrong URLs');
+
+  const now = Date.parse('2026-12-08T12:00:00Z');
+  const post = (t, p, title, content, { author = 'jonaz', date = '2026-12-01T10:00:00+02:00' } = {}) =>
+    '<entry><author><name><![CDATA[' + author + ']]></name></author><published>' + date + '</published>'
+    + '<link href="https://www.spiludvikling.dk/viewtopic.php?t=' + t + '&amp;p=' + p + '#p' + p + '"/>'
+    + '<title type="html"><![CDATA[Jobs • ' + title + ']]></title><content type="html"><![CDATA[' + content
+    + '<p>Statistics: Posted by <a href="https://www.spiludvikling.dk/memberlist.php">x</a></p><hr />]]></content></entry>';
+  const link = (u) => '<a href="' + u + '" class="postlink">' + u + '</a>';
+  const parse = (...entries) => parseSpiludviklingFeed('<feed>' + entries.join('') + '</feed>', { now });
+  const brief = (jobs) => jobs.map(j => [j.company, j.title, j.location].join('|')).join(' ; ');
+  const THREAD = 'Re: Spiludvikling.dk job Thread';
+  const expect = (label, jobs, want) => {
+    if (brief(jobs) === want) pass('spiludvikling: ' + label);
+    else fail('spiludvikling: ' + label + ' → ' + brief(jobs));
+  };
+
+  const two = parse(post(1, 10, THREAD, 'Funday Games - Producer<br>' + link('https://joinus.fundaygames.dk/jobs/1-producer')
+    + '<br><br>Funday Games - Analyst<br>' + link('https://joinus.fundaygames.dk/jobs/2-analyst')));
+  expect('one thread post with two jobs', two, 'Funday Games|Producer| ; Funday Games|Analyst|');
+  if (two[0].url !== two[1].url && two[1].url.endsWith('&job=2#p10') && two[1].applyUrl === 'https://joinus.fundaygames.dk/jobs/2-analyst') {
+    pass('spiludvikling: jobs sharing a post get distinct urls and their own applyUrl');
+  } else fail('spiludvikling: urls ' + JSON.stringify(two));
+
+  expect('place prefix, reversed label and "Role at Company"', parse(
+    post(1, 11, THREAD, 'SE Malmö - Tarsier - Senior Level Designer<br>' + link('https://x.example.com/a')),
+    post(1, 12, THREAD, 'Senior Technical Animator – LEGO GAME<br>' + link('https://x.example.com/b')),
+    post(1, 13, THREAD, 'Senior Programmer at Lucky Shot Games<br>' + link('https://x.example.com/c')),
+  ), 'Tarsier|Senior Level Designer|Malmö, Sweden ; LEGO GAME|Senior Technical Animator| ; Lucky Shot Games|Senior Programmer|');
+
+  const list = parse(post(1, 14, THREAD, 'Sharkmob in Malmö is hiring again.<br><br>- Release Manager<br>- Senior UI Technical Artist<br>' + link('https://career.sharkmob.com/#jobs')));
+  expect('role list above one careers link', list, 'Sharkmob|Release Manager|Malmö, Sweden ; Sharkmob|Senior UI Technical Artist|Malmö, Sweden');
+  if (list.every(j => !j.applyUrl) && dedupeSnapshot(list).jobs.length === 2) {
+    pass('spiludvikling: a shared careers page is no applyUrl, and dedup keeps both forum rows');
+  } else fail('spiludvikling: forum rows collapsed or carried a careers root');
+
+  expect('pasted ad without a link', parse(post(1, 15, THREAD, 'Paste from our Discord:<br><blockquote><div>WiredFly is looking for their next Senior Programmer<br>'
+    + 'We make games with ambition in a friendly team.<br>'.repeat(10) + 'Available in Copenhagen and in Aarhus.</div></blockquote>')),
+  'WiredFly|Senior Programmer|Copenhagen, Denmark / Aarhus, Denmark');
+  expect('list of job sites and chat replies yield nothing', parse(
+    post(1, 16, THREAD, 'Some job sites<br>' + ['a', 'b', 'c', 'd'].map(h => link('https://' + h + '.example.com/')).join('<br>')),
+    post(1, 17, THREAD, 'Nice, thanks!'),
+    post(2, 18, 'Re: Acme is hiring an Artist', 'Is the position remote?'),
+  ), '');
+
+  expect('topics: ads kept; closed, filled, job-seeker and old ones dropped', parse(
+    post(3, 20, '&#127909; Triband is hiring a Capture Artist!', 'Hello'),
+    post(4, 21, 'Campaign Manager', 'Campaign Manager<br>Copenhagen (on-site) · Full-time'),
+    post(5, 22, '(CLOSED) The Outer Zone is hiring a Unity Programmer!', 'Hi'),
+    post(6, 23, 'Acme is hiring an Artist', 'Hi', { author: 'acme' }),
+    post(6, 24, 'Re: Acme is hiring an Artist', 'The position is now filled.', { author: 'acme' }),
+    post(7, 25, 'Level Designer looking for work!', 'Hi'),
+    post(8, 26, 'A concept artist looking for a job in Denmark', 'Hi'),
+    post(9, 27, 'Old Studio is hiring an Artist', 'Hi', { date: '2026-01-05T10:00:00+02:00' }),
+  ), 'Triband|Capture Artist| ; |Campaign Manager|Copenhagen, Denmark');
+
+  const unpaid = parse(post(10, 30, '[Unpaid] Looking for Unity programmer', 'Hi'));
+  if (unpaid.length === 1 && unpaid[0].filtered === true) pass('spiludvikling: unpaid ads are hidden, not dropped');
+  else fail('spiludvikling: unpaid → ' + JSON.stringify(unpaid));
+
+  const detail = (impl) => spil.fetchDetail({ applyUrl: 'https://x.example.com/a' }, { fetchText: async () => impl() });
+  const httpError = (status) => () => { throw Object.assign(new Error('x'), { status }); };
+  if ((await detail(httpError(404)))?.drop && (await detail(() => '<h2>This position is no longer active</h2>'))?.drop
+      && await detail(httpError(403)) === null && await detail(httpError(undefined)) === null && await detail(() => '<p>Hi</p>') === null) {
+    pass('spiludvikling.fetchDetail drops only proven-dead links');
+  } else fail('spiludvikling.fetchDetail drop rule is wrong');
+
+  if (parseSpiludviklingFeed(null).length === 0 && parseSpiludviklingFeed('').length === 0) pass('spiludvikling: null/empty feed → []');
+  else fail('spiludvikling: null/empty feed should yield []');
+} catch (e) {
+  fail(`spiludvikling provider tests crashed: ${e.message}`);
+}
+
 // ── SUMMARY ─────────────────────────────────────────────────────
 
 console.log('\n' + '='.repeat(50));
